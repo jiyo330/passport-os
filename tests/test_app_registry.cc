@@ -22,10 +22,10 @@ static netease::Page music_page=netease::Page::Lists;
 static int music_back_calls=0;
 static bool music_back(){++music_back_calls;if(music_page==netease::Page::Lists)return false;music_page=netease::back_page(music_page,true);return true;}
 static passport_app_t app(passport_app_id_t id){passport_app_t a{};a.id=id;a.name="test";a.start=start;a.stop=stop;a.on_key=key;a.prepare_stop=prepare;if(id==APP_ID_NETEASE)a.on_back=music_back;return a;}
-const passport_app_t g_radio_app=app(APP_ID_RADIO),g_voice_app=app(APP_ID_VOICE),g_xiaozhi_app=app(APP_ID_XIAOZHI),
- g_wifi_app=app(APP_ID_WIFI),g_settings_app=app(APP_ID_SETTINGS),g_home_app=app(APP_ID_HOME),g_game_app=app(APP_ID_GAME),
- g_tetris_app=app(APP_ID_TETRIS),g_stopwatch_app=app(APP_ID_STOPWATCH),g_sound_jump_app=app(APP_ID_SOUND_JUMP),g_muse_app=app(APP_ID_MUSE),g_pomodoro_app=app(APP_ID_POMODORO),
- g_netease_app=app(APP_ID_NETEASE),g_reminders_app=app(APP_ID_REMINDERS),g_lists_app=app(APP_ID_LISTS),g_podcast_app=app(APP_ID_PODCAST),g_audiobook_app=app(APP_ID_AUDIOBOOK);
+ const passport_app_t g_radio_app=app(APP_ID_RADIO),g_voice_app=app(APP_ID_VOICE),g_xiaozhi_app=app(APP_ID_XIAOZHI),
+  g_wifi_app=app(APP_ID_WIFI),g_settings_app=app(APP_ID_SETTINGS),g_home_app=app(APP_ID_HOME),g_game_app=app(APP_ID_GAME),
+  g_tetris_app=app(APP_ID_TETRIS),g_pokemon_app=app(APP_ID_POKEMON),g_stopwatch_app=app(APP_ID_STOPWATCH),g_sound_jump_app=app(APP_ID_SOUND_JUMP),g_muse_app=app(APP_ID_MUSE),g_pomodoro_app=app(APP_ID_POMODORO),
+  g_netease_app=app(APP_ID_NETEASE),g_reminders_app=app(APP_ID_REMINDERS),g_lists_app=app(APP_ID_LISTS),g_podcast_app=app(APP_ID_PODCAST),g_audiobook_app=app(APP_ID_AUDIOBOOK);
 static bool mock_reminder_active=false;
 namespace reminders {
  bool alarm_active(){return mock_reminder_active;}
@@ -52,7 +52,7 @@ int main(){
   s_active_id.store(static_cast<passport_app_id_t>(id));
   s_screen_on.store(true);assert(!app_registry_background_idle());
   s_screen_on.store(false);
-  const bool streaming=id==APP_ID_RADIO||id==APP_ID_PODCAST||id==APP_ID_AUDIOBOOK||id==APP_ID_NETEASE||id==APP_ID_VOICE||id==APP_ID_XIAOZHI||id==APP_ID_MUSE;
+  const bool streaming=id==APP_ID_RADIO||id==APP_ID_PODCAST||id==APP_ID_AUDIOBOOK||id==APP_ID_NETEASE||id==APP_ID_VOICE||id==APP_ID_XIAOZHI||id==APP_ID_POKEMON||id==APP_ID_MUSE;
   assert(app_registry_background_idle()==!streaming);
  }
  s_active_id.store(APP_ID_LAUNCHER);s_screen_on.store(true);
@@ -194,6 +194,11 @@ int main(){
   app_registry_switch_to(static_cast<passport_app_id_t>(id));
   const int a=starts,b=stops,c=keys,requests=conversation_requests;
   app_registry_dispatch_key(BSP_BTN_OK,BTN_EVT_DOUBLE,600);
+  if(id==APP_ID_POKEMON){
+   assert(app_registry_get_active()==APP_ID_POKEMON&&keys==c);
+   assert(starts==a&&stops==b&&conversation_requests==requests);
+   continue;
+  }
   assert(app_registry_get_active()==APP_ID_XIAOZHI&&keys==c);
   assert(starts==a+(id!=APP_ID_XIAOZHI)&&stops==b+(id!=APP_ID_XIAOZHI));
   assert(mock_screens.size()==1&&conversation_requests==requests+1);

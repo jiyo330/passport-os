@@ -2,6 +2,7 @@
 #include "device_control.h"
 #include "apps/lists/list_service.h"
 #include "apps/aihot/aihot_mcp.h"
+#include "apps/pokemon/pokemon_mcp.h"
 #include "apps/voice/time_sync.h"
 #include <cJSON.h>
 #include <ctime>
@@ -79,7 +80,7 @@ std::string mcp_result(const char *method,const char *json,bool *rpc_error,uint6
     Json params(cJSON_Parse(json),cJSON_Delete);
     if(!std::strcmp(method,"tools/list")) {
         const unsigned reminder_tools=sizeof(tools)/sizeof(tools[0]);
-        const unsigned total_tools=reminder_tools+device_control::tool_count()+lists::tool_count()+aihot::tool_count();
+        const unsigned total_tools=reminder_tools+device_control::tool_count()+lists::tool_count()+aihot::tool_count()+pokemon::tool_count();
         unsigned page=0;const auto *cursor=cJSON_GetObjectItem(params.get(),"cursor");
         bool valid=!cursor||cJSON_IsString(cursor);
         if(cJSON_IsString(cursor)&&cursor->valuestring[0]) {
@@ -89,8 +90,10 @@ std::string mcp_result(const char *method,const char *json,bool *rpc_error,uint6
         if(!valid||page>=total_tools){*rpc_error=true;return R"({"code":-32602,"message":"Invalid cursor"})";}
         const unsigned control_end=reminder_tools+device_control::tool_count();
         const unsigned lists_end=control_end+lists::tool_count();
+        const unsigned aihot_end=lists_end+aihot::tool_count();
         const char *schema=page<reminder_tools?tools[page]:page<control_end?device_control::tool_schema(page-reminder_tools):
-            page<lists_end?lists::tool_schema(page-control_end):aihot::tool_schema(page-lists_end);
+            page<lists_end?lists::tool_schema(page-control_end):
+            page<aihot_end?aihot::tool_schema(page-lists_end):pokemon::tool_schema(page-aihot_end);
         std::string out="{\"tools\":[";out+=schema;out+="]";
         if(page+1<total_tools)out+=",\"nextCursor\":\""+std::to_string(page+1)+"\"";
         return out+"}";
@@ -104,6 +107,7 @@ std::string mcp_result(const char *method,const char *json,bool *rpc_error,uint6
     if (!device_reply.empty()) return device_reply;
     const std::string list_reply=lists::call(tool,args);if(!list_reply.empty())return list_reply;
     const std::string news_reply=aihot::call(tool,args);if(!news_reply.empty())return news_reply;
+    const std::string pokemon_reply=pokemon::call(tool,args);if(!pokemon_reply.empty())return pokemon_reply;
     Json value(cJSON_CreateObject(),cJSON_Delete);
     if(!std::strcmp(tool,"self.reminder.get_context")) {
         const bool ready=clock_ready();char now[32]{};

@@ -97,6 +97,61 @@ std::atomic<bool> s_protocol_ready{false};
 // Separate mailbox: a full volume/key queue cannot lose a double-click's
 // conversation request while OTA/TLS connection is still in progress.
 std::atomic<bool> s_conversation_requested{false};
+std::atomic<const xiaozhi_ui_delegate_t *> s_ui_delegate{nullptr};
+
+void ui_init_bridge() {
+    if (s_ui_delegate.load(std::memory_order_acquire) == nullptr) xiaozhi::ui_init();
+}
+void ui_show_bridge() {
+    if (s_ui_delegate.load(std::memory_order_acquire) == nullptr) xiaozhi::ui_show();
+}
+void ui_hide_bridge() {
+    if (s_ui_delegate.load(std::memory_order_acquire) == nullptr) xiaozhi::ui_hide();
+}
+void ui_state_bridge(State st) {
+    if (const auto *d = s_ui_delegate.load(std::memory_order_acquire)) {
+        if (d->on_state) d->on_state(static_cast<int>(st));
+    } else {
+        xiaozhi::ui_set_state(st);
+    }
+}
+void ui_status_bridge(const std::string &text) {
+    if (const auto *d = s_ui_delegate.load(std::memory_order_acquire)) {
+        if (d->on_status) d->on_status(text.c_str());
+    } else {
+        xiaozhi::ui_set_status_text(text);
+    }
+}
+void ui_user_bridge(const std::string &text) {
+    if (const auto *d = s_ui_delegate.load(std::memory_order_acquire)) {
+        if (d->on_user_text) d->on_user_text(text.c_str());
+    } else {
+        xiaozhi::ui_set_user_text(text);
+    }
+}
+void ui_ai_bridge(const std::string &text) {
+    if (const auto *d = s_ui_delegate.load(std::memory_order_acquire)) {
+        if (d->on_ai_text) d->on_ai_text(text.c_str());
+    } else {
+        xiaozhi::ui_set_ai_text(text);
+    }
+}
+void ui_emotion_bridge(const char *emotion) {
+    if (s_ui_delegate.load(std::memory_order_acquire) == nullptr) xiaozhi::ui_set_emotion(emotion);
+}
+void ui_hint_bridge(const std::string &text) {
+    if (s_ui_delegate.load(std::memory_order_acquire) == nullptr) xiaozhi::ui_set_hint(text);
+}
+void ui_clear_bridge() {
+    if (s_ui_delegate.load(std::memory_order_acquire) == nullptr) xiaozhi::ui_clear_text();
+}
+void ui_volume_bridge(unsigned vol) {
+    if (const auto *d = s_ui_delegate.load(std::memory_order_acquire)) {
+        if (d->on_volume) d->on_volume(vol);
+    } else {
+        xiaozhi::ui_set_volume(vol);
+    }
+}
 
 // 控制任务私有状态
 State s_cur_state = State::Disconnected;
@@ -197,10 +252,10 @@ void on_state_changed(State st) {
     }
     if (st == State::Listening && old != st) s_listening_since_ms = now_ms();
     if (st != State::Listening) s_listening_since_ms = 0;
-    xiaozhi::ui_set_state(st);
+    ui_state_bridge(st);
     if (!s_retry_reason.empty() &&
         (st == State::Disconnected || st == State::Error)) {
-        xiaozhi::ui_set_status_text(s_retry_reason);
+        ui_status_bridge(s_retry_reason);
     }
 
     if (st == State::Thinking) {
@@ -333,8 +388,8 @@ void do_connect() {
     }
 
     if (!WifiManager::GetInstance().IsConnected()) {
-        xiaozhi::ui_set_state(State::Disconnected);
-        xiaozhi::ui_set_status_text("网络断开");
+        ui_state_bridge(State::Disconnected);
+        ui_status_bridge("网络断开");
         s_next_connect_attempt_ms = now_ms() + kWifiRetryMs;
         return;
     }
@@ -361,12 +416,12 @@ void do_connect() {
     //    它才会返回 websocket{url,token,version}，或者在设备未绑定时返回
     //    activation{code,message} 要求用户先绑定。
     if (cfg_stale) {
-        xiaozhi::ui_set_status_text("正在准备连接");
+        ui_status_bridge("正在准备连接");
         s_cfg_carried = false;
         xiaozhi::OtaOutcome ota;
         if (!fetch_ota_config(&ota)) {
             s_retry_reason = "无法连接服务器";
-            xiaozhi::ui_set_status_text(s_retry_reason);
+            ui_status_bridge(s_retry_reason);
             schedule_reconnect(kReconnectDelayMs);
             return;
         }
@@ -378,18 +433,18 @@ void do_connect() {
                 ESP_LOGW(TAG, "Activation required, code=%s", s_activation_code.c_str());
                 // 验证码必须在消息区完整可见(状态胶囊太窄会截断),并给出
                 // 普通用户的真实绑定路径——MAC 直绑是开发者后门,用户没有。
-                xiaozhi::ui_set_status_text("待激活 " + s_activation_code);
-                xiaozhi::ui_set_ai_text(
+                ui_status_bridge("待激活 " + s_activation_code);
+                ui_ai_bridge(
                     "设备尚未绑定。手机打开 xiaozhi.me，登录后「添加设备」，"
                     "输入验证码 " + s_activation_code +
                     "。绑定后约 30 秒内自动连接。");
-                xiaozhi::ui_set_hint("绑定后将自动连接");
+                ui_hint_bridge("绑定后将自动连接");
             } else {
                 ESP_LOGW(TAG, "Activation required (no code returned)");
-                xiaozhi::ui_set_status_text("等待绑定设备");
-                xiaozhi::ui_set_ai_text(ota.activation_message.empty()
-                                            ? "设备尚未激活，请打开 xiaozhi.me 添加本设备。"
-                                            : ota.activation_message);
+                ui_status_bridge("等待绑定设备");
+                ui_ai_bridge(ota.activation_message.empty()
+                                 ? "设备尚未激活，请打开 xiaozhi.me 添加本设备。"
+                                 : ota.activation_message);
             }
             s_next_connect_attempt_ms = now_ms() + kActivationRepollMs;
             return;
@@ -440,17 +495,17 @@ void do_connect() {
         if (xiaozhi::AudioService::GetInstance().Init() != ESP_OK) {
             ESP_LOGE(TAG, "Audio init failed; Xiaozhi stays unusable");
             s_retry_reason = "音频启动失败，自动重试";
-            xiaozhi::ui_set_status_text(s_retry_reason);
+            ui_status_bridge(s_retry_reason);
             schedule_reconnect(kReconnectDelayMs);
             return;
         }
         s_audio_ready = true;
     }
 
-    xiaozhi::ui_set_status_text("正在连接小智");
+    ui_status_bridge("正在连接小智");
     if (!proto().Start(url, token, version)) {
         s_retry_reason = "无法连接服务器";
-        xiaozhi::ui_set_status_text(s_retry_reason);
+        ui_status_bridge(s_retry_reason);
         s_connect_failures++;
         schedule_reconnect(kReconnectDelayMs);
         return;
@@ -466,17 +521,17 @@ void do_start_listen() {
         return;
     }
     if (!s_session_ready || !proto().HandshakeDone()) {
-        xiaozhi::ui_set_status_text("连接准备中，请稍候");
+        ui_status_bridge("连接准备中，请稍候");
         return;
     }
     // 用协议层的实时状态判断，而不是本任务缓存的 s_cur_state（后者可能滞后一个循环）
     const State st = proto().GetState();
     if (st == State::Listening || st == State::Thinking) return;
 
-    xiaozhi::ui_clear_text();
+    ui_clear_bridge();
 
     if (!proto().TriggerStartListen()) {
-        xiaozhi::ui_set_status_text("发送失败，请重试");
+        ui_status_bridge("发送失败，请重试");
         return;
     }
     s_conversation_active = true;
@@ -492,7 +547,7 @@ void do_start_listen() {
         proto().TriggerAbort();
         proto().Stop();
         s_retry_reason = "麦克风启动失败，自动重试";
-        xiaozhi::ui_set_status_text(s_retry_reason);
+        ui_status_bridge(s_retry_reason);
         schedule_reconnect(kReconnectDelayMs);
     }
 }
@@ -593,7 +648,7 @@ void set_volume(int delta) {
     if (vol > 100) vol = 100;
     if (vol < 0) vol = 0;
     settings_set_volume((uint8_t)vol);
-    xiaozhi::ui_set_volume((unsigned)vol);
+    ui_volume_bridge((unsigned)vol);
     ESP_LOGI(TAG, "Volume -> %d%%", vol);
 }
 
@@ -604,7 +659,7 @@ void handle_proto_event(const Event &ev) {
         s_connect_pending = true;
         s_connect_started_ms = now_ms();
         ESP_LOGI(TAG, "Socket connected, waiting for server hello...");
-        xiaozhi::ui_set_status_text("正在建立连接");
+        ui_status_bridge("正在建立连接");
         break;
 
     case EvType::HelloOk:
@@ -624,13 +679,13 @@ void handle_proto_event(const Event &ev) {
             s_conversation_active = false;
             proto().Stop();
             schedule_reconnect(kReconnectDelayMs);
-            xiaozhi::ui_set_status_text(s_retry_reason);
+            ui_status_bridge(s_retry_reason);
             break;
         }
         s_session_ready = true;
         s_reconnect_delay_ms = kReconnectDelayMs;
         s_retry_reason.clear();
-        xiaozhi::ui_set_status_text("准备就绪");
+        ui_status_bridge("准备就绪");
         if (s_listen_after_connect) {
             s_listen_after_connect = false;
             do_start_listen();
@@ -643,7 +698,7 @@ void handle_proto_event(const Event &ev) {
 
     case EvType::Disconnected:
         s_retry_reason = "网络断开";
-        xiaozhi::ui_set_status_text(s_retry_reason);
+        ui_status_bridge(s_retry_reason);
         if (s_connect_pending) s_connect_failures++;
         s_connect_pending = false;
         clear_timers();
@@ -672,25 +727,25 @@ void handle_proto_event(const Event &ev) {
             s_audio_recovery_required = true;
         }
         s_retry_reason = "无法连接服务器";
-        xiaozhi::ui_set_status_text(s_retry_reason);
+        ui_status_bridge(s_retry_reason);
         schedule_reconnect(kReconnectDelayMs);
         break;
 
     case EvType::UserText:
-        xiaozhi::ui_set_user_text(ev.text);
+        ui_user_bridge(ev.text);
         break;
 
     case EvType::AiSentence:
-        xiaozhi::ui_set_ai_text(ev.text);
+        ui_ai_bridge(ev.text);
         break;
 
     case EvType::LlmEmotion:
-        xiaozhi::ui_set_emotion(ev.text);
+        ui_emotion_bridge(ev.text);
         break;
 
     case EvType::Alert:
         ESP_LOGW(TAG, "Server alert: %s", ev.text);
-        xiaozhi::ui_set_status_text(ev.text);
+        ui_status_bridge(ev.text);
         break;
 
     case EvType::SessionInfo:
@@ -759,7 +814,7 @@ void tick() {
         s_connect_failures++;
         proto().Stop();
         s_retry_reason = "服务器无响应";
-        xiaozhi::ui_set_status_text(s_retry_reason);
+        ui_status_bridge(s_retry_reason);
         schedule_reconnect(kReconnectDelayMs);
     }
 
@@ -769,7 +824,7 @@ void tick() {
         s_conversation_active = false;
         xiaozhi::AudioService::GetInstance().StopRecording();
         proto().TriggerAbort();
-        xiaozhi::ui_set_ai_text("录音已停止，请按确定再说一次。");
+        ui_ai_bridge("录音已停止，请按确定再说一次。");
     }
 
     // 3. 思考态无响应 → 主动 abort，避免 UI 永久卡在"思考中"按 OK 没反应
@@ -779,7 +834,7 @@ void tick() {
         s_thinking_since_ms = 0;
         s_conversation_active = false;
         proto().TriggerAbort();
-        xiaozhi::ui_set_ai_text("超时未收到回复，请再说一次。");
+        ui_ai_bridge("超时未收到回复，请再说一次。");
     }
 
     // Continuous stories/music may last arbitrarily long. Only lack of both
@@ -816,8 +871,8 @@ void control_task(void *arg) {
     // 时候再创建常驻录音任务（见 do_connect）。
     proto().SetEventQueue(s_proto_q);
     s_protocol_ready = true;   // 之后按键任务才允许访问协议单例
-    xiaozhi::ui_init();
-    xiaozhi::ui_show();
+    ui_init_bridge();
+    ui_show_bridge();
 
     post_cmd(Cmd::Connect);
 
@@ -922,10 +977,10 @@ void xiaozhi_app_start(void) {
         ESP_LOGE(TAG, "Failed to create queues/semaphore (free=%u)",
                  (unsigned)esp_get_free_heap_size());
         s_start_failed = true;
-        xiaozhi::ui_init();
-        xiaozhi::ui_show();
-        xiaozhi::ui_set_status_text("启动失败，请重试");
-        xiaozhi::ui_set_ai_text("内存暂时不足。确定重试，或长按确定返回。");
+        ui_init_bridge();
+        ui_show_bridge();
+        ui_status_bridge("启动失败，请重试");
+        ui_ai_bridge("内存暂时不足。确定重试，或长按确定返回。");
         return;
     }
 
@@ -960,12 +1015,16 @@ void xiaozhi_app_start(void) {
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
         s_app_active = false;
         s_start_failed = true;
-        xiaozhi::ui_init();
-        xiaozhi::ui_show();
-        xiaozhi::ui_set_status_text("启动失败，请重试");
-        xiaozhi::ui_set_ai_text("内存暂时不足。确定重试，或长按确定返回。");
+        ui_init_bridge();
+        ui_show_bridge();
+        ui_status_bridge("启动失败，请重试");
+        ui_ai_bridge("内存暂时不足。确定重试，或长按确定返回。");
         return;
     }
+}
+
+void xiaozhi_app_set_ui_delegate(const xiaozhi_ui_delegate_t *delegate) {
+    s_ui_delegate.store(delegate, std::memory_order_release);
 }
 
 void xiaozhi_app_request_conversation(void) {
@@ -990,7 +1049,7 @@ void xiaozhi_app_stop(void) {
     if (s_ctl_task == nullptr) {
         // 控制任务已经退出：这里仍然把协议栈和音频收干净，保证幂等
         do_stop_app();
-        xiaozhi::ui_hide();
+        ui_hide_bridge();
         return;
     }
 
@@ -1001,7 +1060,7 @@ void xiaozhi_app_stop(void) {
     if (xSemaphoreTake(s_stopped_sem, pdMS_TO_TICKS(6000)) != pdTRUE) {
         ESP_LOGE(TAG, "Control task did not stop in time; leaving it to self-exit");
     } else {
-        xiaozhi::ui_hide();
+        ui_hide_bridge();
     }
 }
 

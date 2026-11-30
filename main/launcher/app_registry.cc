@@ -47,6 +47,7 @@ extern const passport_app_t g_pomodoro_app;
 extern const passport_app_t g_netease_app;
 extern const passport_app_t g_reminders_app;
 extern const passport_app_t g_lists_app;
+extern const passport_app_t g_pokemon_app;
 
 namespace {
 
@@ -67,6 +68,7 @@ const passport_app_t *s_apps[] = {
     &g_reminders_app,
     &g_lists_app,
     &g_tetris_app,
+    &g_pokemon_app,
     &g_game_app,
     &g_sound_jump_app,
     &g_settings_app,   // 设置放最后(应用惯用收尾位置)
@@ -112,6 +114,7 @@ WifiPowerSaveLevel power_save_level_for(passport_app_id_t id) {
         case APP_ID_NETEASE:
         case APP_ID_VOICE:
         case APP_ID_XIAOZHI:
+        case APP_ID_POKEMON:
         case APP_ID_MUSE:
             return WifiPowerSaveLevel::BALANCED;
         default:
@@ -143,7 +146,8 @@ HeapNeed heap_need(passport_app_id_t id) {
         case APP_ID_RADIO: return {24 * 1024, 48 * 1024};
         // Same MP3 decoder as Radio; logged-in requests add TLS only while it is closed.
         case APP_ID_NETEASE: return {24 * 1024, 48 * 1024};
-        case APP_ID_XIAOZHI: return {16 * 1024, 64 * 1024};
+        case APP_ID_XIAOZHI:
+        case APP_ID_POKEMON: return {16 * 1024, 64 * 1024};
         case APP_ID_MUSE: return {20 * 1024, 44 * 1024};
         default: return {0, 0};
     }
@@ -158,7 +162,8 @@ bool s_fresh_heap = false;
 
 bool heavy_app(passport_app_id_t id) {
     return id == APP_ID_RADIO || id == APP_ID_PODCAST || id == APP_ID_AUDIOBOOK ||
-           id == APP_ID_NETEASE || id == APP_ID_XIAOZHI || id == APP_ID_MUSE;
+           id == APP_ID_NETEASE || id == APP_ID_XIAOZHI || id == APP_ID_POKEMON ||
+           id == APP_ID_MUSE;
 }
 
 // 在旧应用 stop() 之后调用:此时测到的才是新应用可用的堆。
@@ -536,6 +541,10 @@ void app_registry_dispatch_key(uint8_t btn, app_btn_event_t event, uint16_t mv) 
     if (xiaozhi_shortcut) {
         s_ok_long_triggered = false;
         reminders::dismiss_for_navigation();
+        // 宝可梦对战页已内嵌小智语音，忽略全局双击切屏，防止战斗中误退出。
+        if (s_active_id == APP_ID_POKEMON && s_pending_target == APP_ID_COUNT) {
+            return;
+        }
         // Already in Xiaozhi: request listening without toggling an active
         // conversation. A pending exit still goes through orderly teardown.
         if (s_active_id == APP_ID_XIAOZHI && s_pending_target == APP_ID_COUNT) {

@@ -101,6 +101,9 @@ idf_component_register(
         "${PASSPORT_MUSE_AVATAR}"
         "apps/game/tetris_core.c"
         "apps/game/app_tetris.cc"
+        "apps/pokemon/pokemon_core.cc"
+        "apps/pokemon/pokemon_mcp.cc"
+        "apps/pokemon/app_pokemon.cc"
     INCLUDE_DIRS
         "."
         "launcher"
@@ -110,6 +113,7 @@ idf_component_register(
         "apps/xiaozhi"
         "apps/home"
         "apps/game"
+        "apps/pokemon"
         "ui"
         "fonts"
     REQUIRES
