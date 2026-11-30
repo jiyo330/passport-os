@@ -259,7 +259,7 @@ void build_custom_fighter(const char *name,
         filled++;
     }
     for (int i = filled; i < PKM_MOVE_COUNT; ++i) {
-        char fallback[32];
+        char fallback[48];
         std::snprintf(fallback, sizeof(fallback), "%s%s", pokemon_type_name(tp), kFallbackSuffix[i]);
         utf8_copy(out->moves[i].name, sizeof(out->moves[i].name), fallback);
         out->moves[i].type = (i == 3) ? PKM_TYPE_NORMAL : tp;
@@ -702,5 +702,5 @@ void pokemon_resolve_turn(const char *player_skill_input,
     out->player_max_hp = st.player.max_hp;
     out->ai_hp = st.ai.hp;
     out->ai_max_hp = st.ai.max_hp;
-    std::snprintf(out->summary, sizeof(out->summary), "%s", st.last_summary);
+    utf8_copy(out->summary, sizeof(out->summary), st.last_summary);
 }

@@ -92,12 +92,12 @@ typedef struct {
     uint32_t player_hit_seq;
     uint32_t ai_hit_seq;
     uint32_t revision;
-    char last_summary[128];
+    char last_summary[160];
 } pkm_battle_state_t;
 
 typedef struct {
     bool ok;
-    char error[128];
+    char error[224];
     int round;
     bool player_first;
     char player_move[32];
@@ -116,7 +116,7 @@ typedef struct {
     int player_max_hp;
     int ai_hp;
     int ai_max_hp;
-    char summary[128];
+    char summary[160];
 } pkm_turn_result_t;
 
 const pkm_species_t *pokemon_get_species(int index);
