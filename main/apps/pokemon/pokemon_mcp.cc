@@ -36,26 +36,39 @@ std::string fail(const char *message) {
     return reply(value.get(), true);
 }
 
-void add_pokemon_info(cJSON *obj, const pkm_species_t *sp, int hp, int max_hp) {
-    cJSON_AddStringToObject(obj, "name", sp->name);
-    cJSON_AddStringToObject(obj, "type", pokemon_type_name(sp->type));
-    cJSON_AddNumberToObject(obj, "hp", hp);
-    cJSON_AddNumberToObject(obj, "max_hp", max_hp);
+void add_fighter_info(cJSON *obj, const pkm_fighter_t &f) {
+    cJSON_AddStringToObject(obj, "name", f.name);
+    cJSON_AddStringToObject(obj, "type", pokemon_type_name(f.type));
+    cJSON_AddNumberToObject(obj, "hp", f.hp);
+    cJSON_AddNumberToObject(obj, "max_hp", f.max_hp);
     cJSON *moves = cJSON_AddArrayToObject(obj, "moves");
     for (int i = 0; i < PKM_MOVE_COUNT; ++i) {
-        cJSON_AddItemToArray(moves, cJSON_CreateString(sp->moves[i].name));
+        cJSON_AddItemToArray(moves, cJSON_CreateString(f.moves[i].name));
     }
+}
+
+int parse_move_array(const cJSON *arr, const char *out[PKM_MOVE_COUNT]) {
+    if (!cJSON_IsArray(arr)) return 0;
+    int count = 0;
+    for (const cJSON *item = arr->child; item && count < PKM_MOVE_COUNT; item = item->next) {
+        if (cJSON_IsString(item) && item->valuestring[0]) {
+            out[count++] = item->valuestring;
+        }
+    }
+    return count;
 }
 
 const char *eff_label(float eff) {
     if (eff > 1.2f) return "效果拔群";
+    if (eff < 0.4f) return "几乎无效";
     if (eff < 0.8f) return "效果不佳";
     return "普通";
 }
 
 const char *const schemas[] = {
-    R"({"name":"self.pokemon.status","description":"Get current Pokemon battle status on the device (active state, round, player Pokemon HP & 4 moves, AI opponent Pokemon HP & 4 moves, winner). Call when user asks about the Pokemon battle or before replying if unsure of current moves.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}})",
-    R"({"name":"self.pokemon.turn","description":"Execute one Pokemon battle turn locally on the device. MUST be called whenever the player shouts or picks a Pokemon skill in battle; NEVER invent damage or HP yourself. Pass player_skill (the move name spoken by the player) and optionally ai_skill (one of your own Pokemon's 4 moves to counterattack). Reply in an energetic Pokemon trainer voice based strictly on the returned damage, effectiveness, remaining HP, and winner.","inputSchema":{"type":"object","properties":{"player_skill":{"type":"string","description":"Move name or 1-4 spoken by the player"},"ai_skill":{"type":"string","description":"Optional counterattack move name from your Pokemon's 4 moves"}},"required":["player_skill"],"additionalProperties":false}})",
+    R"({"name":"self.pokemon.status","description":"Get Pokemon app status (selecting or in battle), previewed Pokemon, and current HP/moves for both sides.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}})",
+    R"({"name":"self.pokemon.select","description":"Start a Pokemon battle with ANY Pokemon across all generations spoken by the player! MUST call when player picks a Pokemon by voice (e.g. '用超梦', '皮卡丘打烈空坐', '就这只'). Built-in 12 have sprites; for ANY other Pokemon, supply its Chinese player_type (one of 18 types) and 4 Chinese signature moves in player_moves (and optionally ai_pokemon, ai_type, ai_moves).","inputSchema":{"type":"object","properties":{"player_pokemon":{"type":"string","description":"Player Pokemon Chinese name, or '当前' to use previewed"},"player_type":{"type":"string","description":"One of 18 Chinese types"},"player_moves":{"type":"array","items":{"type":"string"},"maxItems":4},"ai_pokemon":{"type":"string","description":"Optional AI opponent Pokemon name"},"ai_type":{"type":"string"},"ai_moves":{"type":"array","items":{"type":"string"},"maxItems":4}},"required":["player_pokemon"],"additionalProperties":false}})",
+    R"({"name":"self.pokemon.turn","description":"Execute one Pokemon battle turn locally on the device. MUST be called whenever the player shouts a move in battle; NEVER invent damage or HP. Pass player_skill and optionally ai_skill (one of your Pokemon's 4 moves). Reply briefly like a Pokemon trainer using the exact returned HP and damage.","inputSchema":{"type":"object","properties":{"player_skill":{"type":"string"},"ai_skill":{"type":"string"}},"required":["player_skill"],"additionalProperties":false}})",
 };
 
 } // namespace
@@ -70,27 +83,68 @@ const char *tool_schema(size_t index) {
 
 std::string call(const char *tool, const cJSON *args) {
     const bool is_status = !std::strcmp(tool, "self.pokemon.status");
+    const bool is_select = !std::strcmp(tool, "self.pokemon.select");
     const bool is_turn = !std::strcmp(tool, "self.pokemon.turn");
-    if (!is_status && !is_turn) return {};
+    if (!is_status && !is_select && !is_turn) return {};
     if (!cJSON_IsObject(args)) return fail("参数格式错误");
 
     if (is_status) {
         pkm_battle_state_t st{};
         pokemon_get_state(&st);
         Json value(cJSON_CreateObject(), cJSON_Delete);
-        cJSON_AddBoolToObject(value.get(), "active", st.active);
+        cJSON_AddBoolToObject(value.get(), "in_battle", st.active);
         if (!st.active) {
-            cJSON_AddStringToObject(value.get(), "hint", "设备当前未打开宝可梦对战，请先在应用列表打开「精灵对战」并选择宝可梦。");
+            const pkm_species_t *prev = pokemon_get_species(st.preview_idx);
+            cJSON_AddStringToObject(value.get(), "phase", "selecting");
+            cJSON_AddStringToObject(value.get(), "preview_pokemon", prev ? prev->name : "皮卡丘");
+            cJSON_AddStringToObject(value.get(), "hint", "当前正在选人阶段，请玩家说出任意想出战的宝可梦名字后调用 self.pokemon.select。");
             return reply(value.get());
         }
+        cJSON_AddStringToObject(value.get(), "phase", st.finished ? "finished" : "battling");
         cJSON_AddNumberToObject(value.get(), "round", st.round);
         cJSON_AddBoolToObject(value.get(), "finished", st.finished);
         cJSON_AddStringToObject(value.get(), "winner",
                                 st.winner == 1 ? "player" : st.winner == 2 ? "ai" : "none");
         cJSON *player = cJSON_AddObjectToObject(value.get(), "player");
-        add_pokemon_info(player, pokemon_get_species(st.player_idx), st.player_hp, st.player_max_hp);
+        add_fighter_info(player, st.player);
         cJSON *ai = cJSON_AddObjectToObject(value.get(), "ai_opponent");
-        add_pokemon_info(ai, pokemon_get_species(st.ai_idx), st.ai_hp, st.ai_max_hp);
+        add_fighter_info(ai, st.ai);
+        return reply(value.get());
+    }
+
+    if (is_select) {
+        const auto *pl_name = cJSON_GetObjectItemCaseSensitive(args, "player_pokemon");
+        if (!cJSON_IsString(pl_name) || !pl_name->valuestring[0]) {
+            return fail("请提供玩家选择的宝可梦名字 player_pokemon");
+        }
+        const auto *pl_type = cJSON_GetObjectItemCaseSensitive(args, "player_type");
+        const auto *pl_moves_arr = cJSON_GetObjectItemCaseSensitive(args, "player_moves");
+        const char *pl_moves[PKM_MOVE_COUNT] = {};
+        const int pl_move_n = parse_move_array(pl_moves_arr, pl_moves);
+
+        const auto *ai_name = cJSON_GetObjectItemCaseSensitive(args, "ai_pokemon");
+        const auto *ai_type = cJSON_GetObjectItemCaseSensitive(args, "ai_type");
+        const auto *ai_moves_arr = cJSON_GetObjectItemCaseSensitive(args, "ai_moves");
+        const char *ai_moves[PKM_MOVE_COUNT] = {};
+        const int ai_move_n = parse_move_array(ai_moves_arr, ai_moves);
+
+        pokemon_start_custom_battle(
+            pl_name->valuestring,
+            cJSON_IsString(pl_type) ? pl_type->valuestring : nullptr,
+            pl_moves, pl_move_n,
+            cJSON_IsString(ai_name) ? ai_name->valuestring : nullptr,
+            cJSON_IsString(ai_type) ? ai_type->valuestring : nullptr,
+            ai_moves, ai_move_n);
+
+        pkm_battle_state_t st{};
+        pokemon_get_state(&st);
+        Json value(cJSON_CreateObject(), cJSON_Delete);
+        cJSON_AddBoolToObject(value.get(), "ok", true);
+        cJSON_AddStringToObject(value.get(), "summary", st.last_summary);
+        cJSON *player = cJSON_AddObjectToObject(value.get(), "player");
+        add_fighter_info(player, st.player);
+        cJSON *ai = cJSON_AddObjectToObject(value.get(), "ai_opponent");
+        add_fighter_info(ai, st.ai);
         return reply(value.get());
     }
 
@@ -107,8 +161,6 @@ std::string call(const char *tool, const cJSON *args) {
 
     pkm_battle_state_t st{};
     pokemon_get_state(&st);
-    const pkm_species_t *pl_sp = pokemon_get_species(st.player_idx);
-    const pkm_species_t *ai_sp = pokemon_get_species(st.ai_idx);
 
     Json value(cJSON_CreateObject(), cJSON_Delete);
     cJSON_AddBoolToObject(value.get(), "ok", true);
@@ -116,7 +168,7 @@ std::string call(const char *tool, const cJSON *args) {
     cJSON_AddStringToObject(value.get(), "first_attacker", res.player_first ? "player" : "ai");
 
     cJSON *p = cJSON_AddObjectToObject(value.get(), "player_action");
-    cJSON_AddStringToObject(p, "pokemon", pl_sp->name);
+    cJSON_AddStringToObject(p, "pokemon", st.player.name);
     cJSON_AddStringToObject(p, "move", res.player_move);
     cJSON_AddNumberToObject(p, "damage_dealt", res.player_damage);
     cJSON_AddNumberToObject(p, "healed", res.player_heal);
@@ -126,7 +178,7 @@ std::string call(const char *tool, const cJSON *args) {
     cJSON_AddNumberToObject(p, "max_hp", res.player_max_hp);
 
     cJSON *a = cJSON_AddObjectToObject(value.get(), "ai_action");
-    cJSON_AddStringToObject(a, "pokemon", ai_sp->name);
+    cJSON_AddStringToObject(a, "pokemon", st.ai.name);
     cJSON_AddStringToObject(a, "move", res.ai_move);
     cJSON_AddNumberToObject(a, "damage_dealt", res.ai_damage);
     cJSON_AddNumberToObject(a, "healed", res.ai_heal);

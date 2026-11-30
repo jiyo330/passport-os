@@ -195,7 +195,7 @@ int main(){
   const int a=starts,b=stops,c=keys,requests=conversation_requests;
   app_registry_dispatch_key(BSP_BTN_OK,BTN_EVT_DOUBLE,600);
   if(id==APP_ID_POKEMON){
-   assert(app_registry_get_active()==APP_ID_POKEMON&&keys==c);
+   assert(app_registry_get_active()==APP_ID_POKEMON&&keys==c+1);
    assert(starts==a&&stops==b&&conversation_requests==requests);
    continue;
   }

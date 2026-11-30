@@ -541,8 +541,10 @@ void app_registry_dispatch_key(uint8_t btn, app_btn_event_t event, uint16_t mv) 
     if (xiaozhi_shortcut) {
         s_ok_long_triggered = false;
         reminders::dismiss_for_navigation();
-        // 宝可梦对战页已内嵌小智语音，忽略全局双击切屏，防止战斗中误退出。
+        // 宝可梦对战页已内嵌小智语音，将双击转发给应用重新开麦，不切出游戏。
         if (s_active_id == APP_ID_POKEMON && s_pending_target == APP_ID_COUNT) {
+            const passport_app_t *app = app_registry_get_by_id(APP_ID_POKEMON);
+            if (app && app->on_key) app->on_key(btn, event, mv);
             return;
         }
         // Already in Xiaozhi: request listening without toggling an active
